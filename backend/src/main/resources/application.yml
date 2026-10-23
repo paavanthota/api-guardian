@@ -1,0 +1,55 @@
+server:
+  port: ${PORT:8081}
+  servlet:
+    context-path: /
+
+spring:
+  application:
+    name: api-guardian-backend
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/api_guardian?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+    username: ${DB_USER:root}
+    password: ${DB_PASSWORD:Paavan@123}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      idle-timeout: 30000
+      connection-timeout: 20000
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: false
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    locations: classpath:db/migration
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: always
+
+# API Guardian Configuration
+app:
+  security:
+    ssrf:
+      allow-loopback: ${SSRF_ALLOW_LOOPBACK:false}
+      allowed-ports: 80,443,8080,8081
+    request:
+      default-timeout-ms: 10000
+      max-response-size-bytes: 5242880 # 5 MB
+  ai:
+    provider: ${AI_PROVIDER:FALLBACK_RULE_BASED}
+    api-key: ${AI_API_KEY:}
+    model: ${AI_MODEL:gpt-4o-mini}
+    api-url: ${AI_API_URL:https://api.openai.com/v1/chat/completions}
+    timeout-ms: ${AI_TIMEOUT_MS:10000}
