@@ -1,7 +1,9 @@
 package com.apiguardian.dto;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.Map;
 
@@ -10,6 +12,7 @@ public class TestCaseDto {
     private Long testSuiteId;
 
     @NotBlank(message = "Test case name is required")
+    @Size(max = 200, message = "Test case name must not exceed 200 characters")
     private String name;
 
     @NotBlank(message = "Method is required")
@@ -17,12 +20,14 @@ public class TestCaseDto {
     private String method;
 
     @NotBlank(message = "URL is required")
+    @Size(max = 2048, message = "URL must not exceed 2048 characters")
     private String url;
 
     private Map<String, String> headers;
     private Map<String, String> queryParams;
     private String body;
     private int executionOrder;
+    @Valid
     private List<TestAssertionDto> assertions;
 
     public TestCaseDto() {}

@@ -32,30 +32,43 @@ import {
 } from 'recharts';
 
 interface Props {
+  health: HealthCheck | null;
+  healthLoading: boolean;
+  healthError: string | null;
+  onRefreshHealth: () => Promise<HealthCheck | null>;
   onNavigate: (page: PageId) => void;
   onSelectHistoryForDebug?: (item: RequestHistoryItem) => void;
 }
 
-export const DashboardPage: React.FC<Props> = ({ onNavigate, onSelectHistoryForDebug }) => {
+export const DashboardPage: React.FC<Props> = ({
+  health,
+  healthLoading,
+  healthError,
+  onRefreshHealth,
+  onNavigate,
+  onSelectHistoryForDebug
+}) => {
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
-  const [health, setHealth] = useState<HealthCheck | null>(null);
   const [recentHistory, setRecentHistory] = useState<RequestHistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadData = async () => {
+  const loadData = async (refreshHealthToo = false) => {
     try {
       setLoading(true);
       setError(null);
-      const [sum, h, hist] = await Promise.all([
+      if (refreshHealthToo) {
+        await onRefreshHealth();
+      }
+      const [sum, hist] = await Promise.all([
         api.getAnalyticsSummary(),
-        api.getHealth(),
         api.getHistory(0, 8)
       ]);
       setAnalytics(sum);
-      setHealth(h);
       setRecentHistory(hist.content || []);
     } catch (err: any) {
+      setAnalytics(null);
+      setRecentHistory([]);
       setError(err.message || 'Failed to fetch dashboard metrics');
     } finally {
       setLoading(false);
@@ -63,8 +76,42 @@ export const DashboardPage: React.FC<Props> = ({ onNavigate, onSelectHistoryForD
   };
 
   useEffect(() => {
-    loadData();
+    loadData(false);
   }, []);
+
+  const combinedError = error || healthError;
+  const isBackendUp = Boolean(health);
+  const isDbUp = health?.database === 'UP';
+  const allNominal = health?.status === 'UP' && isDbUp;
+  const dbShortLabel = health?.databaseProduct
+    ? health.databaseProduct.toLowerCase().includes('h2')
+      ? 'H2 (Test)'
+      : health.databaseProduct.toLowerCase().includes('mysql')
+        ? 'MySQL'
+        : 'Database'
+    : 'Database';
+
+  const statusLabel = healthLoading && !health
+    ? 'CHECKING...'
+    : allNominal
+      ? 'ALL SYSTEMS NOMINAL'
+      : isBackendUp && !isDbUp
+        ? `DEGRADED (${dbShortLabel.toUpperCase()} DOWN)`
+        : 'BACKEND DOWN';
+
+  const statusDotClass = healthLoading && !health
+    ? 'bg-slate-400 animate-pulse'
+    : allNominal
+      ? 'bg-emerald-400 animate-pulse'
+      : isBackendUp
+        ? 'bg-amber-400'
+        : 'bg-rose-500';
+
+  const aiLabel = !health
+    ? 'AI: Unavailable (Backend offline)'
+    : health.aiFallbackActive
+      ? 'AI: Fallback Engine'
+      : 'AI: Live Provider';
 
   const COLORS = ['#10b981', '#06b6d4', '#f59e0b', '#ef4444', '#8b5cf6'];
 
@@ -76,7 +123,7 @@ export const DashboardPage: React.FC<Props> = ({ onNavigate, onSelectHistoryForD
     : [];
 
   return (
-    <div className="p-8 max-w-7xl mx-auto space-y-8">
+    <div className="p-4 sm:p-8 max-w-7xl mx-auto space-y-8">
       {/* Top Banner & Refresh */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-2">
         <div>
@@ -87,11 +134,11 @@ export const DashboardPage: React.FC<Props> = ({ onNavigate, onSelectHistoryForD
         </div>
         <div className="flex items-center gap-3">
           <button
-            onClick={loadData}
-            disabled={loading}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-800 bg-slate-900/60 hover:bg-slate-800 text-xs text-slate-300 font-medium transition-colors"
+            onClick={() => loadData(true)}
+            disabled={loading || healthLoading}
+            className="flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-800 bg-slate-900/60 hover:bg-slate-800 text-xs text-slate-300 font-medium transition-colors disabled:opacity-50"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${loading || healthLoading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
           </button>
           <button
@@ -104,10 +151,10 @@ export const DashboardPage: React.FC<Props> = ({ onNavigate, onSelectHistoryForD
         </div>
       </div>
 
-      {error && (
+      {combinedError && (
         <div className="p-4 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-300 text-sm flex items-center gap-3">
           <AlertTriangle className="w-5 h-5 flex-shrink-0" />
-          <span>{error}</span>
+          <span>{combinedError}</span>
         </div>
       )}
 
@@ -122,10 +169,17 @@ export const DashboardPage: React.FC<Props> = ({ onNavigate, onSelectHistoryForD
             </div>
           </div>
           <div className="text-2xl font-bold text-slate-100 font-mono">
-            {loading ? '...' : analytics?.totalRequests ?? 0}
+            {loading ? '...' : analytics ? analytics.totalRequests : '--'}
           </div>
           <p className="text-[11px] text-slate-400 mt-1 flex items-center gap-1">
-            <span className="text-brand-400 font-semibold">Live</span> tracked executions in MySQL
+            {analytics ? (
+              <>
+                <span className="text-brand-400 font-semibold">Live</span>
+                <span>tracked executions in {dbShortLabel}</span>
+              </>
+            ) : (
+              <span>Database metrics unavailable</span>
+            )}
           </p>
         </div>
 
@@ -137,11 +191,17 @@ export const DashboardPage: React.FC<Props> = ({ onNavigate, onSelectHistoryForD
               <CheckCircle2 className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-2xl font-bold text-emerald-400 font-mono">
-            {loading ? '...' : `${analytics?.passRate ?? 100}%`}
+          <div className={`text-2xl font-bold font-mono ${analytics && analytics.totalRequests > 0 ? 'text-emerald-400' : 'text-slate-300'}`}>
+            {loading
+              ? '...'
+              : !analytics
+                ? '--'
+                : analytics.totalRequests === 0
+                  ? 'N/A'
+                  : `${analytics.passRate}%`}
           </div>
           <p className="text-[11px] text-slate-400 mt-1">
-            {analytics?.failedCount ?? 0} failures recorded
+            {analytics ? `${analytics.failedCount} failures recorded` : 'Metrics unavailable'}
           </p>
         </div>
 
@@ -154,10 +214,10 @@ export const DashboardPage: React.FC<Props> = ({ onNavigate, onSelectHistoryForD
             </div>
           </div>
           <div className="text-2xl font-bold text-cyan-400 font-mono">
-            {loading ? '...' : `${analytics?.avgResponseTimeMs ?? 0} ms`}
+            {loading ? '...' : analytics ? `${analytics.avgResponseTimeMs} ms` : '--'}
           </div>
           <p className="text-[11px] text-slate-400 mt-1 font-mono">
-            Median: {analytics?.medianResponseTimeMs ?? 0} ms
+            Median: {analytics ? `${analytics.medianResponseTimeMs} ms` : '--'}
           </p>
         </div>
 
@@ -170,12 +230,12 @@ export const DashboardPage: React.FC<Props> = ({ onNavigate, onSelectHistoryForD
             </div>
           </div>
           <div className="text-2xl font-bold text-slate-100 flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="text-lg font-mono font-semibold">ALL SYSTEMS NOMINAL</span>
+            <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${statusDotClass}`} />
+            <span className="text-base sm:text-lg font-mono font-semibold leading-tight">{statusLabel}</span>
           </div>
           <p className="text-[11px] text-slate-400 mt-1 flex items-center gap-1.5">
-            <Cpu className="w-3 h-3 text-brand-400" />
-            <span>AI: {health?.aiFallbackActive ? 'Fallback Engine' : 'Live Provider'}</span>
+            <Cpu className="w-3 h-3 text-brand-400 flex-shrink-0" />
+            <span>{aiLabel}</span>
           </p>
         </div>
       </div>

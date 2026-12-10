@@ -3,7 +3,6 @@ package com.apiguardian.controller;
 import com.apiguardian.dto.*;
 import com.apiguardian.service.TestEngineService;
 import jakarta.validation.Valid;
-import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -58,7 +57,7 @@ public class TestSuiteController {
     }
 
     @GetMapping("/runs")
-    public ResponseEntity<ApiResponse<Page<TestRunResultDto>>> getTestRuns(
+    public ResponseEntity<ApiResponse<PagedResponseDto<TestRunResultDto>>> getTestRuns(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
@@ -71,7 +70,7 @@ public class TestSuiteController {
     }
 
     @PostMapping("/generate-suggestions")
-    public ResponseEntity<ApiResponse<GenerateTestsResponseDto>> generateSuggestions(@RequestBody GenerateTestsRequestDto req) {
+    public ResponseEntity<ApiResponse<GenerateTestsResponseDto>> generateSuggestions(@Valid @RequestBody GenerateTestsRequestDto req) {
         return ResponseEntity.ok(ApiResponse.success(testEngineService.generateTestSuggestions(req)));
     }
 }

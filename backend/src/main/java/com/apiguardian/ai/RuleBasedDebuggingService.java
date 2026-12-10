@@ -119,9 +119,11 @@ public class RuleBasedDebuggingService implements AiDebuggingService {
                 suggestedAssertions.add(new TestAssertionDto("STATUS_CODE", "", "EQUALS", "200"));
                 suggestedAssertions.add(new TestAssertionDto("RESPONSE_TIME", "", "LESS_THAN", "1000ms"));
 
-                // If path had an invalid ID, suggest /api/v1/mock/users/1
+                // If path had an invalid ID on mock users endpoint, preserve origin and suggest /api/v1/mock/users/1
                 if (url.contains("/api/v1/mock/users/")) {
-                    correctedRequest.setUrl("http://localhost:8081/api/v1/mock/users/1");
+                    int idx = url.indexOf("/api/v1/mock/users/");
+                    String origin = idx > 0 ? url.substring(0, idx) : "http://localhost:8081";
+                    correctedRequest.setUrl(origin + "/api/v1/mock/users/1");
                 }
             }
             case 405 -> {

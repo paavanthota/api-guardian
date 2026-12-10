@@ -10,4 +10,6 @@ import java.util.List;
 public interface ApiCollectionRepository extends JpaRepository<ApiCollection, Long> {
     List<ApiCollection> findAllByOrderByCreatedAtDesc();
     boolean existsByName(String name);
+    boolean existsByNameIgnoreCase(String name);
+    boolean existsByNameIgnoreCaseAndIdNot(String name, Long id);
 }

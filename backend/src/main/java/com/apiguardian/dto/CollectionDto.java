@@ -1,12 +1,15 @@
 package com.apiguardian.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import java.time.Instant;
 
 public class CollectionDto {
     private Long id;
 
     @NotBlank(message = "Collection name is required")
+    @Size(max = 150, message = "Collection name must not exceed 150 characters")
     private String name;
 
     private String description;
@@ -41,10 +44,12 @@ public class CollectionDto {
         this.description = description;
     }
 
+    @JsonProperty("isDemo")
     public boolean isDemo() {
         return isDemo;
     }
 
+    @JsonProperty("isDemo")
     public void setDemo(boolean demo) {
         isDemo = demo;
     }

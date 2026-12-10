@@ -1,5 +1,6 @@
 package com.apiguardian.entity;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.persistence.*;
 import java.time.Instant;
 
@@ -149,10 +150,12 @@ public class RequestHistory {
         this.responseSizeBytes = responseSizeBytes;
     }
 
+    @JsonProperty("isError")
     public boolean isError() {
         return error;
     }
 
+    @JsonProperty("isError")
     public void setError(boolean error) {
         this.error = error;
     }

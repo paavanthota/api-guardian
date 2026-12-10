@@ -26,15 +26,17 @@ export const LearningCenterPage: React.FC<Props> = ({
   const [topics, setTopics] = useState<LearningTopic[]>([]);
   const [selectedTopic, setSelectedTopic] = useState<LearningTopic | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api
       .getLearningTopics()
       .then((data) => {
         setTopics(data);
+        setError(null);
         if (data.length > 0) setSelectedTopic(data[0]);
       })
-      .catch(console.error)
+      .catch((err: any) => setError(err.message || 'Failed to load learning topics'))
       .finally(() => setLoading(false));
   }, []);
 
@@ -48,7 +50,7 @@ export const LearningCenterPage: React.FC<Props> = ({
   };
 
   return (
-    <div className="p-8 max-w-7xl mx-auto space-y-8">
+    <div className="p-4 sm:p-8 max-w-7xl mx-auto space-y-8">
       {/* Page Header */}
       <div className="space-y-1">
         <div className="flex items-center gap-2">
@@ -59,6 +61,13 @@ export const LearningCenterPage: React.FC<Props> = ({
           Plain-English explanations, real-world analogies, practical examples, interactive "Try it yourself" actions, and essential interview Q&A.
         </p>
       </div>
+
+      {error && (
+        <div className="p-4 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-300 text-xs flex items-center gap-3">
+          <AlertCircle className="w-4 h-4 flex-shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
 
       {/* Main Grid: Topic Selector + Content Inspector */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

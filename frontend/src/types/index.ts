@@ -129,12 +129,33 @@ export interface AiAnalysis {
   confidenceDisclaimer?: string;
 }
 
+export interface AiAnalysisHistoryItem {
+  id: number;
+  statusCode?: number;
+  errorMessage?: string;
+  requestUrl?: string;
+  providerUsed: string;
+  summary: string;
+  likelyCauses: string[];
+  suggestedFixes: string[];
+  beginnerExplanation?: string;
+  correctedRequest?: RequestExecution;
+  suggestedAssertions?: TestAssertion[];
+  confidenceScore?: number;
+  createdAt: string;
+}
+
 export interface AnalyticsSummary {
+  range?: string;
   totalRequests: number;
   passRate: number;
   failedCount: number;
   avgResponseTimeMs: number;
   medianResponseTimeMs: number;
+  totalTestRuns?: number;
+  totalAssertionsEvaluated?: number;
+  totalAssertionsPassed?: number;
+  assertionPassRate?: number;
   statusDistribution: Record<string, number>;
   methodDistribution: Record<string, number>;
   slowestEndpoints: Array<{
@@ -167,12 +188,28 @@ export interface LearningTopic {
 
 export interface HealthCheck {
   status: string;
+  backend?: string;
   database: string;
+  databaseProduct?: string;
   aiProvider: string;
   aiFallbackActive: boolean;
+  aiConfigured?: boolean;
+  aiStatus?: string;
   loopbackTestingAllowed: boolean;
+  authRequired?: boolean;
+  adminAuthRequired?: boolean;
+  rateLimitEnabled?: boolean;
+  flywayVersion?: string;
+  allowedPorts?: number[];
+  mockBaseUrl?: string;
   version: string;
   timestamp: string;
+}
+
+export interface ClientDefaultSettings {
+  defaultTimeoutMs: number;
+  defaultContentType: string;
+  defaultAccept: string;
 }
 
 export interface RequestHistoryItem {

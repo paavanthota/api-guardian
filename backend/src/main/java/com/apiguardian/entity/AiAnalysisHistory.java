@@ -20,7 +20,7 @@ public class AiAnalysisHistory {
     @Column(name = "request_url", length = 2048)
     private String requestUrl;
 
-    @Column(name = "provider_used", nullable = false, length = 50)
+    @Column(name = "provider_used", nullable = false, length = 120)
     private String providerUsed;
 
     @Column(columnDefinition = "TEXT", nullable = false)

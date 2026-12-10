@@ -21,7 +21,7 @@ interface Props {
 
 export const LandingPage: React.FC<Props> = ({ onNavigate }) => {
   return (
-    <div className="p-8 max-w-6xl mx-auto space-y-12 pb-16">
+    <div className="p-4 sm:p-8 max-w-6xl mx-auto space-y-12 pb-16">
       {/* Hero Section */}
       <div className="text-center space-y-6 pt-4">
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-brand-500/30 bg-brand-500/10 text-brand-300 text-xs font-semibold">

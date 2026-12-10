@@ -4,13 +4,18 @@ import com.apiguardian.dto.CollectionDto;
 import com.apiguardian.dto.SavedRequestDto;
 import com.apiguardian.entity.ApiCollection;
 import com.apiguardian.entity.SavedRequest;
+import com.apiguardian.entity.TestSuite;
+import com.apiguardian.exception.ApiException;
 import com.apiguardian.exception.ResourceNotFoundException;
 import com.apiguardian.mapper.EntityDtoMapper;
 import com.apiguardian.repository.ApiCollectionRepository;
 import com.apiguardian.repository.SavedRequestRepository;
+import com.apiguardian.repository.TestSuiteRepository;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,14 +30,30 @@ public class CollectionService {
 
     private final ApiCollectionRepository collectionRepository;
     private final SavedRequestRepository savedRequestRepository;
+    private final TestSuiteRepository testSuiteRepository;
     private final EntityDtoMapper mapper;
+
+    @Value("${app.public-base-url:}")
+    private String publicBaseUrl;
+
+    @Value("${server.port:8081}")
+    private int serverPort;
 
     public CollectionService(ApiCollectionRepository collectionRepository,
                              SavedRequestRepository savedRequestRepository,
+                             TestSuiteRepository testSuiteRepository,
                              EntityDtoMapper mapper) {
         this.collectionRepository = collectionRepository;
         this.savedRequestRepository = savedRequestRepository;
+        this.testSuiteRepository = testSuiteRepository;
         this.mapper = mapper;
+    }
+
+    private String resolveDemoBaseUrl() {
+        if (publicBaseUrl != null && !publicBaseUrl.trim().isEmpty()) {
+            return publicBaseUrl.trim().replaceAll("/+$", "");
+        }
+        return "http://localhost:" + serverPort;
     }
 
     @PostConstruct
@@ -45,17 +66,32 @@ public class CollectionService {
             demo.setDemo(true);
             ApiCollection savedDemo = collectionRepository.save(demo);
 
-            saveDemoRequest(savedDemo, "List All Users (200 OK)", "GET", "http://localhost:8081/api/v1/mock/users", null, null, null, "Fetches list of active users with pagination");
-            saveDemoRequest(savedDemo, "Create Developer User (201 Created)", "POST", "http://localhost:8081/api/v1/mock/users",
+            String base = resolveDemoBaseUrl();
+            saveDemoRequest(savedDemo, "List All Users (200 OK)", "GET", base + "/api/v1/mock/users", null, null, null, "Fetches list of active users with pagination");
+            saveDemoRequest(savedDemo, "Create Developer User (201 Created)", "POST", base + "/api/v1/mock/users",
                     Map.of("Content-Type", "application/json"),
                     null,
                     "{\"name\": \"Dinesh Thota\", \"email\": \"dinesh@example.com\", \"role\": \"FULL_STACK_ARCHITECT\"}",
                     "Simulates user creation with JSON payload");
-            saveDemoRequest(savedDemo, "Simulate Bad Request (400)", "GET", "http://localhost:8081/api/v1/mock/error/bad-request", null, null, null, "Demonstrates missing required parameters");
-            saveDemoRequest(savedDemo, "Simulate Missing Token (401)", "GET", "http://localhost:8081/api/v1/mock/error/unauthorized", null, null, null, "Demonstrates authentication failure");
-            saveDemoRequest(savedDemo, "Simulate Database Pool Timeout (500)", "GET", "http://localhost:8081/api/v1/mock/error/server-error", null, null, null, "Demonstrates server internal error");
-            saveDemoRequest(savedDemo, "Simulate Latency Check (Delayed 1200ms)", "GET", "http://localhost:8081/api/v1/mock/delayed", null, null, null, "Simulates network latency to test response time assertions");
+            saveDemoRequest(savedDemo, "Simulate Bad Request (400)", "GET", base + "/api/v1/mock/error/bad-request", null, null, null, "Demonstrates missing required parameters");
+            saveDemoRequest(savedDemo, "Simulate Missing Token (401)", "GET", base + "/api/v1/mock/error/unauthorized", null, null, null, "Demonstrates authentication failure");
+            saveDemoRequest(savedDemo, "Simulate Database Pool Timeout (500)", "GET", base + "/api/v1/mock/error/server-error", null, null, null, "Demonstrates server internal error");
+            saveDemoRequest(savedDemo, "Simulate Latency Check (Delayed 1200ms)", "GET", base + "/api/v1/mock/delayed", null, null, null, "Simulates network latency to test response time assertions");
             log.info("Demo Collection seeded successfully with 6 requests.");
+        } else if (publicBaseUrl != null && !publicBaseUrl.trim().isEmpty()) {
+            String normalizedPublicBase = publicBaseUrl.trim().replaceAll("/+$", "");
+            collectionRepository.findAll().stream()
+                    .filter(ApiCollection::isDemo)
+                    .forEach(demoColl -> {
+                        List<SavedRequest> demoReqs = savedRequestRepository.findByCollectionIdOrderByCreatedAtDesc(demoColl.getId());
+                        for (SavedRequest req : demoReqs) {
+                            if (req.getUrl() != null && req.getUrl().matches("^https?://(localhost|127\\.0\\.0\\.1)(:\\d+)?/api/v1/mock.*")) {
+                                int idx = req.getUrl().indexOf("/api/v1/mock");
+                                req.setUrl(normalizedPublicBase + req.getUrl().substring(idx));
+                                savedRequestRepository.save(req);
+                            }
+                        }
+                    });
         }
     }
 
@@ -91,8 +127,13 @@ public class CollectionService {
 
     @Transactional
     public CollectionDto createCollection(CollectionDto dto) {
+        String trimmedName = dto.getName().trim();
+        if (collectionRepository.existsByNameIgnoreCase(trimmedName)) {
+            throw new ApiException(HttpStatus.CONFLICT, "DUPLICATE_COLLECTION",
+                    "A collection named '" + trimmedName + "' already exists.");
+        }
         ApiCollection entity = new ApiCollection();
-        entity.setName(dto.getName());
+        entity.setName(trimmedName);
         entity.setDescription(dto.getDescription());
         entity.setDemo(false);
         ApiCollection saved = collectionRepository.save(entity);
@@ -103,7 +144,16 @@ public class CollectionService {
     public CollectionDto updateCollection(Long id, CollectionDto dto) {
         ApiCollection entity = collectionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Collection", id));
-        entity.setName(dto.getName());
+        if (entity.isDemo()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "DEMO_COLLECTION_PROTECTED",
+                    "The pre-seeded demo collection cannot be modified.");
+        }
+        String trimmedName = dto.getName().trim();
+        if (collectionRepository.existsByNameIgnoreCaseAndIdNot(trimmedName, id)) {
+            throw new ApiException(HttpStatus.CONFLICT, "DUPLICATE_COLLECTION",
+                    "Another collection named '" + trimmedName + "' already exists.");
+        }
+        entity.setName(trimmedName);
         entity.setDescription(dto.getDescription());
         ApiCollection saved = collectionRepository.save(entity);
         long count = savedRequestRepository.countByCollectionId(saved.getId());
@@ -112,13 +162,27 @@ public class CollectionService {
 
     @Transactional
     public void deleteCollection(Long id) {
-        if (!collectionRepository.existsById(id)) {
-            throw new ResourceNotFoundException("Collection", id);
+        ApiCollection entity = collectionRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Collection", id));
+        if (entity.isDemo()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "DEMO_COLLECTION_PROTECTED",
+                    "The pre-seeded demo collection cannot be deleted.");
         }
-        collectionRepository.deleteById(id);
+        List<TestSuite> linkedSuites = testSuiteRepository.findByCollectionIdOrderByCreatedAtDesc(id);
+        if (!linkedSuites.isEmpty()) {
+            for (TestSuite suite : linkedSuites) {
+                suite.setCollection(null);
+            }
+            testSuiteRepository.saveAll(linkedSuites);
+            testSuiteRepository.flush();
+        }
+        collectionRepository.delete(entity);
     }
 
     public List<SavedRequestDto> getRequestsByCollection(Long collectionId) {
+        if (!collectionRepository.existsById(collectionId)) {
+            throw new ResourceNotFoundException("Collection", collectionId);
+        }
         return savedRequestRepository.findByCollectionIdOrderByCreatedAtDesc(collectionId).stream()
                 .map(mapper::toSavedRequestDto)
                 .collect(Collectors.toList());
@@ -134,9 +198,17 @@ public class CollectionService {
     public SavedRequestDto saveRequest(SavedRequestDto dto) {
         ApiCollection collection = null;
         if (dto.getCollectionId() != null) {
-            collection = collectionRepository.findById(dto.getCollectionId()).orElse(null);
+            collection = collectionRepository.findById(dto.getCollectionId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Collection", dto.getCollectionId()));
+            if (collection.isDemo()) {
+                throw new ApiException(HttpStatus.FORBIDDEN, "DEMO_COLLECTION_PROTECTED",
+                        "Cannot add requests to the pre-seeded demo collection.");
+            }
         }
         SavedRequest entity = mapper.toSavedRequestEntity(dto, collection);
+        entity.setName(dto.getName().trim());
+        entity.setMethod(dto.getMethod().trim().toUpperCase());
+        entity.setUrl(dto.getUrl().trim());
         SavedRequest saved = savedRequestRepository.save(entity);
         return mapper.toSavedRequestDto(saved);
     }
@@ -145,14 +217,23 @@ public class CollectionService {
     public SavedRequestDto updateSavedRequest(Long id, SavedRequestDto dto) {
         SavedRequest existing = savedRequestRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("SavedRequest", id));
+        if (existing.getCollection() != null && existing.getCollection().isDemo()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "DEMO_COLLECTION_PROTECTED",
+                    "Requests inside the pre-seeded demo collection cannot be modified.");
+        }
 
         if (dto.getCollectionId() != null) {
-            ApiCollection coll = collectionRepository.findById(dto.getCollectionId()).orElse(null);
+            ApiCollection coll = collectionRepository.findById(dto.getCollectionId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Collection", dto.getCollectionId()));
+            if (coll.isDemo()) {
+                throw new ApiException(HttpStatus.FORBIDDEN, "DEMO_COLLECTION_PROTECTED",
+                        "Cannot move a saved request into the pre-seeded demo collection.");
+            }
             existing.setCollection(coll);
         }
-        existing.setName(dto.getName());
-        existing.setMethod(dto.getMethod());
-        existing.setUrl(dto.getUrl());
+        existing.setName(dto.getName().trim());
+        existing.setMethod(dto.getMethod().trim().toUpperCase());
+        existing.setUrl(dto.getUrl().trim());
         existing.setHeadersJson(mapper.toJson(dto.getHeaders()));
         existing.setQueryParamsJson(mapper.toJson(dto.getQueryParams()));
         existing.setBody(dto.getBody());
@@ -164,9 +245,12 @@ public class CollectionService {
 
     @Transactional
     public void deleteSavedRequest(Long id) {
-        if (!savedRequestRepository.existsById(id)) {
-            throw new ResourceNotFoundException("SavedRequest", id);
+        SavedRequest existing = savedRequestRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("SavedRequest", id));
+        if (existing.getCollection() != null && existing.getCollection().isDemo()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "DEMO_COLLECTION_PROTECTED",
+                    "Requests inside the pre-seeded demo collection cannot be deleted.");
         }
-        savedRequestRepository.deleteById(id);
+        savedRequestRepository.delete(existing);
     }
 }

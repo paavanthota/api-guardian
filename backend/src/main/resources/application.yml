@@ -1,5 +1,6 @@
 server:
   port: ${PORT:8081}
+  forward-headers-strategy: framework
   servlet:
     context-path: /
 
@@ -9,13 +10,16 @@ spring:
   datasource:
     url: ${DB_URL:jdbc:mysql://localhost:3306/api_guardian?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
     username: ${DB_USER:root}
-    password: ${DB_PASSWORD:Paavan@123}
+    password: ${DB_PASSWORD:}
     driver-class-name: com.mysql.cj.jdbc.Driver
     hikari:
       maximum-pool-size: 10
       minimum-idle: 2
       idle-timeout: 30000
       connection-timeout: 20000
+      validation-timeout: 5000
+      connection-test-query: SELECT 1
+      leak-detection-threshold: 15000
   jpa:
     hibernate:
       ddl-auto: validate
@@ -33,17 +37,29 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health
   endpoint:
     health:
-      show-details: always
+      show-details: when-authorized
 
 # API Guardian Configuration
 app:
+  public-base-url: ${APP_PUBLIC_BASE_URL:}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174,http://localhost:5175,http://127.0.0.1:5175,http://localhost:3000,http://127.0.0.1:3000,https://api-guardian-tawny.vercel.app}
+    allowed-origin-patterns: ${CORS_ALLOWED_ORIGIN_PATTERNS:https://*.vercel.app}
   security:
+    auth:
+      api-token: ${APP_API_TOKEN:}
+      admin-token: ${APP_ADMIN_TOKEN:}
+    rate-limit:
+      enabled: ${RATE_LIMIT_ENABLED:true}
+      execute-per-minute: ${RATE_LIMIT_EXECUTE_PER_MIN:60}
+      ai-per-minute: ${RATE_LIMIT_AI_PER_MIN:20}
+      write-per-minute: ${RATE_LIMIT_WRITE_PER_MIN:60}
     ssrf:
       allow-loopback: ${SSRF_ALLOW_LOOPBACK:false}
-      allowed-ports: 80,443,8080,8081
+      allowed-ports: ${ALLOWED_PORTS:80,443,8080,8081}
     request:
       default-timeout-ms: 10000
       max-response-size-bytes: 5242880 # 5 MB

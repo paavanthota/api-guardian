@@ -1,10 +1,19 @@
 package com.apiguardian.dto;
 
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import java.util.Map;
 
 public class GenerateTestsRequestDto {
+    @Size(max = 200)
     private String name;
+
+    @NotBlank(message = "URL is required")
+    @Size(max = 2048)
     private String url;
+
+    @NotBlank(message = "Method is required")
+    @Size(max = 16)
     private String method;
     private int statusCode;
     private long durationMs;

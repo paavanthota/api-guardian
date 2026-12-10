@@ -10,10 +10,13 @@ import {
   FolderOpen,
   Check,
   X,
-  Layers
+  Layers,
+  AlertTriangle,
+  Play
 } from 'lucide-react';
 import { api } from '../services/api';
-import { Collection, SavedRequest, RequestExecution } from '../types';
+import { Collection, SavedRequest, RequestExecution, ResponseExecution } from '../types';
+import { StatusCodeBadge } from '../components/StatusCodeBadge';
 import { PageId } from '../components/Sidebar';
 
 interface Props {
@@ -26,6 +29,7 @@ export const CollectionsPage: React.FC<Props> = ({ onLoadRequestInTester, onNavi
   const [selectedCollection, setSelectedCollection] = useState<Collection | null>(null);
   const [requests, setRequests] = useState<SavedRequest[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   // New Collection Modal State
   const [showNewModal, setShowNewModal] = useState(false);
@@ -37,19 +41,40 @@ export const CollectionsPage: React.FC<Props> = ({ onLoadRequestInTester, onNavi
   const [editName, setEditName] = useState('');
   const [editDesc, setEditDesc] = useState('');
 
+  // Delete Confirmation State
+  const [deleteTarget, setDeleteTarget] = useState<Collection | null>(null);
+
+  // Collection Runner State
+  const [runningCollection, setRunningCollection] = useState(false);
+  const [runResults, setRunResults] = useState<Array<{ req: SavedRequest; res?: ResponseExecution; err?: string }>>([]);
+
+  // Edit Saved Request Modal State
+  const [editingRequest, setEditingRequest] = useState<SavedRequest | null>(null);
+  const [editReqName, setEditReqName] = useState('');
+  const [editReqMethod, setEditReqMethod] = useState<SavedRequest['method']>('GET');
+  const [editReqUrl, setEditReqUrl] = useState('');
+  const [editReqDesc, setEditReqDesc] = useState('');
+
   const loadCollections = async () => {
     try {
       setLoading(true);
+      setError(null);
       const data = await api.getCollections();
       setCollections(data);
       if (data.length > 0 && !selectedCollection) {
         setSelectedCollection(data[0]);
         loadRequests(data[0].id);
       } else if (selectedCollection) {
-        loadRequests(selectedCollection.id);
+        const refreshed = data.find(c => c.id === selectedCollection.id) || data[0] || null;
+        setSelectedCollection(refreshed);
+        if (refreshed) {
+          loadRequests(refreshed.id);
+        } else {
+          setRequests([]);
+        }
       }
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setError(e.message || 'Failed to load collections');
     } finally {
       setLoading(false);
     }
@@ -59,8 +84,8 @@ export const CollectionsPage: React.FC<Props> = ({ onLoadRequestInTester, onNavi
     try {
       const reqs = await api.getCollectionRequests(collId);
       setRequests(reqs);
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setError(e.message || 'Failed to load saved requests');
     }
   };
 
@@ -70,52 +95,93 @@ export const CollectionsPage: React.FC<Props> = ({ onLoadRequestInTester, onNavi
 
   const handleSelectCollection = (coll: Collection) => {
     setSelectedCollection(coll);
+    setRunResults([]);
     loadRequests(coll.id);
   };
 
   const handleCreateCollection = async () => {
     if (!newCollName.trim()) return;
     try {
+      setError(null);
       await api.createCollection({ name: newCollName.trim(), description: newCollDesc.trim() });
       setNewCollName('');
       setNewCollDesc('');
       setShowNewModal(false);
-      loadCollections();
+      await loadCollections();
     } catch (err: any) {
-      alert('Error creating collection: ' + err.message);
+      setError('Error creating collection: ' + err.message);
     }
   };
 
-  const handleDeleteCollection = async (id: number) => {
-    if (!confirm('Are you sure you want to delete this collection and its saved requests?')) return;
+  const confirmDeleteCollection = async () => {
+    if (!deleteTarget) return;
     try {
-      await api.deleteCollection(id);
-      if (selectedCollection?.id === id) {
+      setError(null);
+      await api.deleteCollection(deleteTarget.id);
+      if (selectedCollection?.id === deleteTarget.id) {
         setSelectedCollection(null);
         setRequests([]);
       }
-      loadCollections();
+      setDeleteTarget(null);
+      await loadCollections();
     } catch (err: any) {
-      alert('Error: ' + err.message);
+      setError('Error deleting collection: ' + err.message);
+      setDeleteTarget(null);
     }
   };
 
   const handleUpdateCollection = async (id: number) => {
+    if (!editName.trim()) {
+      setError('Collection name cannot be empty.');
+      return;
+    }
     try {
-      await api.updateCollection(id, { name: editName, description: editDesc });
+      setError(null);
+      await api.updateCollection(id, { name: editName.trim(), description: editDesc.trim() });
       setEditingId(null);
-      loadCollections();
+      await loadCollections();
     } catch (err: any) {
-      alert('Error: ' + err.message);
+      setError('Error updating collection: ' + err.message);
     }
   };
 
   const handleDeleteRequest = async (id: number) => {
     try {
+      setError(null);
       await api.deleteSavedRequest(id);
-      if (selectedCollection) loadRequests(selectedCollection.id);
+      if (selectedCollection) await loadRequests(selectedCollection.id);
+      await loadCollections();
     } catch (err: any) {
-      alert('Error: ' + err.message);
+      setError('Error deleting saved request: ' + err.message);
+    }
+  };
+
+  const openEditRequestModal = (req: SavedRequest) => {
+    setEditingRequest(req);
+    setEditReqName(req.name);
+    setEditReqMethod(req.method);
+    setEditReqUrl(req.url);
+    setEditReqDesc(req.description || '');
+  };
+
+  const handleSaveEditedRequest = async () => {
+    if (!editingRequest || !editReqName.trim() || !editReqUrl.trim()) return;
+    try {
+      setError(null);
+      await api.updateSavedRequest(editingRequest.id, {
+        collectionId: editingRequest.collectionId,
+        name: editReqName.trim(),
+        method: editReqMethod,
+        url: editReqUrl.trim(),
+        headers: editingRequest.headers,
+        queryParams: editingRequest.queryParams,
+        body: editingRequest.body,
+        description: editReqDesc.trim()
+      });
+      setEditingRequest(null);
+      if (selectedCollection) await loadRequests(selectedCollection.id);
+    } catch (err: any) {
+      setError('Error updating saved request: ' + err.message);
     }
   };
 
@@ -130,8 +196,32 @@ export const CollectionsPage: React.FC<Props> = ({ onLoadRequestInTester, onNavi
     onNavigate('tester');
   };
 
+  const handleRunCollection = async () => {
+    if (requests.length === 0) return;
+    setRunningCollection(true);
+    setRunResults([]);
+    setError(null);
+    const results: Array<{ req: SavedRequest; res?: ResponseExecution; err?: string }> = [];
+    for (const req of requests) {
+      try {
+        const res = await api.executeRequest({
+          method: req.method,
+          url: req.url,
+          headers: req.headers,
+          queryParams: req.queryParams,
+          body: req.body
+        });
+        results.push({ req, res });
+      } catch (err: any) {
+        results.push({ req, err: err.message || 'Execution failed' });
+      }
+      setRunResults([...results]);
+    }
+    setRunningCollection(false);
+  };
+
   return (
-    <div className="p-8 max-w-7xl mx-auto space-y-6">
+    <div className="p-4 sm:p-8 max-w-7xl mx-auto space-y-6">
       {/* Title & Action */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
@@ -148,6 +238,13 @@ export const CollectionsPage: React.FC<Props> = ({ onLoadRequestInTester, onNavi
           <span>New Collection</span>
         </button>
       </div>
+
+      {error && (
+        <div className="p-4 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-300 text-xs flex items-center gap-3">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
 
       {/* Main Grid: Collections Sidebar + Requests List */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -237,7 +334,7 @@ export const CollectionsPage: React.FC<Props> = ({ onLoadRequestInTester, onNavi
                               <Edit2 className="w-3 h-3" />
                             </button>
                             <button
-                              onClick={() => handleDeleteCollection(coll.id)}
+                              onClick={() => setDeleteTarget(coll)}
                               className="text-slate-400 hover:text-rose-400"
                               title="Delete Collection"
                             >
@@ -256,7 +353,7 @@ export const CollectionsPage: React.FC<Props> = ({ onLoadRequestInTester, onNavi
 
         {/* Right: Saved Requests in Selected Collection */}
         <div className="lg:col-span-2 space-y-4">
-          <div className="flex items-center justify-between pb-1 border-b border-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-slate-800">
             <div>
               <h3 className="text-base font-bold text-slate-100">
                 {selectedCollection?.name || 'Select a collection'}
@@ -264,11 +361,46 @@ export const CollectionsPage: React.FC<Props> = ({ onLoadRequestInTester, onNavi
               <p className="text-xs text-slate-400">{selectedCollection?.description}</p>
             </div>
             {selectedCollection && (
-              <span className="text-xs font-mono text-brand-400 font-semibold">
-                {requests.length} saved requests
-              </span>
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-mono text-brand-400 font-semibold">
+                  {requests.length} saved requests
+                </span>
+                {requests.length > 0 && (
+                  <button
+                    onClick={handleRunCollection}
+                    disabled={runningCollection}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+                  >
+                    <Play className={`w-3.5 h-3.5 ${runningCollection ? 'animate-spin' : ''}`} />
+                    <span>{runningCollection ? 'Running...' : 'Run Collection'}</span>
+                  </button>
+                )}
+              </div>
             )}
           </div>
+
+          {runResults.length > 0 && (
+            <div className="p-4 rounded-xl border border-slate-800 bg-slate-900/40 space-y-2">
+              <div className="text-xs font-mono font-bold text-slate-300 uppercase">
+                Collection Run Results ({runResults.length}/{requests.length})
+              </div>
+              <div className="space-y-1.5">
+                {runResults.map((entry) => (
+                  <div key={entry.req.id} className="flex items-center justify-between gap-2 text-xs p-2 rounded-lg bg-slate-950 border border-slate-800">
+                    <span className="text-slate-200 truncate">{entry.req.method} {entry.req.name}</span>
+                    {entry.res ? (
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        <StatusCodeBadge code={entry.res.statusCode} size="sm" />
+                        <span className="text-[11px] font-mono text-slate-400">{entry.res.durationMs}ms</span>
+                      </div>
+                    ) : (
+                      <span className="text-rose-400 text-[11px] font-mono">{entry.err}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {requests.length > 0 ? (
             <div className="space-y-3">
@@ -299,13 +431,24 @@ export const CollectionsPage: React.FC<Props> = ({ onLoadRequestInTester, onNavi
                       <Send className="w-3.5 h-3.5" />
                       <span>Run in Tester</span>
                     </button>
-                    <button
-                      onClick={() => handleDeleteRequest(req.id)}
-                      className="p-2 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-slate-800 transition-colors"
-                      title="Delete saved request"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {!selectedCollection?.isDemo && (
+                      <>
+                        <button
+                          onClick={() => openEditRequestModal(req)}
+                          className="p-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
+                          title="Edit saved request"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleDeleteRequest(req.id)}
+                          className="p-2 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-slate-800 transition-colors"
+                          title="Delete saved request"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               ))}
@@ -372,6 +515,106 @@ export const CollectionsPage: React.FC<Props> = ({ onLoadRequestInTester, onNavi
                 className="px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-500 text-white text-xs font-semibold transition-colors disabled:opacity-50"
               >
                 Create Collection
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Saved Request Modal */}
+      {editingRequest && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md p-6 rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl space-y-4">
+            <h3 className="text-base font-bold text-slate-100">Edit Saved Request</h3>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-slate-400 font-medium mb-1">Request Name</label>
+                <input
+                  type="text"
+                  value={editReqName}
+                  onChange={(e) => setEditReqName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 focus:outline-none focus:border-brand-500"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-slate-400 font-medium mb-1">Method</label>
+                  <select
+                    value={editReqMethod}
+                    onChange={(e) => setEditReqMethod(e.target.value as SavedRequest['method'])}
+                    className="w-full px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 font-mono"
+                  >
+                    <option value="GET">GET</option>
+                    <option value="POST">POST</option>
+                    <option value="PUT">PUT</option>
+                    <option value="PATCH">PATCH</option>
+                    <option value="DELETE">DELETE</option>
+                    <option value="HEAD">HEAD</option>
+                    <option value="OPTIONS">OPTIONS</option>
+                  </select>
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-slate-400 font-medium mb-1">URL</label>
+                  <input
+                    type="text"
+                    value={editReqUrl}
+                    onChange={(e) => setEditReqUrl(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 font-mono"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-slate-400 font-medium mb-1">Description</label>
+                <textarea
+                  rows={2}
+                  value={editReqDesc}
+                  onChange={(e) => setEditReqDesc(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200"
+                />
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                onClick={() => setEditingRequest(null)}
+                className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleSaveEditedRequest}
+                disabled={!editReqName.trim() || !editReqUrl.trim()}
+                className="px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-500 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                Save Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Collection Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="w-full max-w-sm p-6 rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl space-y-4 text-center">
+            <div className="w-12 h-12 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/20 flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <h3 className="text-base font-bold text-slate-100">Delete Collection?</h3>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Delete <strong>{deleteTarget.name}</strong>? Saved requests inside it will be detached.
+            </p>
+            <div className="flex items-center justify-center gap-3 pt-2">
+              <button
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={confirmDeleteCollection}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-colors"
+              >
+                Delete
               </button>
             </div>
           </div>

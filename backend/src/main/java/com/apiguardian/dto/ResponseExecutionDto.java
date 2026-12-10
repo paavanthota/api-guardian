@@ -1,5 +1,6 @@
 package com.apiguardian.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.Map;
 
 public class ResponseExecutionDto {
@@ -74,10 +75,12 @@ public class ResponseExecutionDto {
         this.sizeBytes = sizeBytes;
     }
 
+    @JsonProperty("isError")
     public boolean isError() {
         return isError;
     }
 
+    @JsonProperty("isError")
     public void setError(boolean error) {
         isError = error;
     }

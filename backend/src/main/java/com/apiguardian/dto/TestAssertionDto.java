@@ -1,18 +1,23 @@
 package com.apiguardian.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
 public class TestAssertionDto {
     private Long id;
 
     @NotBlank(message = "Assertion type is required")
+    @Size(max = 50)
     private String type; // STATUS_CODE, RESPONSE_TIME, HEADER_EXISTS, HEADER_EQUALS, JSON_EXISTS, JSON_EQUALS
 
+    @Size(max = 255)
     private String targetProperty; // e.g. "$.status" or "Content-Type"
 
     @NotBlank(message = "Operator is required")
+    @Size(max = 50)
     private String operator; // EQUALS, NOT_EQUALS, CONTAINS, LESS_THAN, GREATER_THAN, EXISTS, NOT_EXISTS
 
+    @Size(max = 1000)
     private String expectedValue;
 
     public TestAssertionDto() {}

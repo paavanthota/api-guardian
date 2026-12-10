@@ -1,0 +1,48 @@
+services:
+  - type: web
+    name: api-guardian-backend
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: PORT
+        value: "8081"
+      - key: DB_URL
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: APP_PUBLIC_BASE_URL
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://api-guardian-tawny.vercel.app
+      - key: CORS_ALLOWED_ORIGIN_PATTERNS
+        value: ""
+      - key: APP_API_TOKEN
+        sync: false
+      - key: APP_ADMIN_TOKEN
+        sync: false
+      - key: RATE_LIMIT_ENABLED
+        value: "true"
+      - key: RATE_LIMIT_EXECUTE_PER_MIN
+        value: "60"
+      - key: RATE_LIMIT_AI_PER_MIN
+        value: "20"
+      - key: RATE_LIMIT_WRITE_PER_MIN
+        value: "60"
+      - key: SSRF_ALLOW_LOOPBACK
+        value: "false"
+      - key: ALLOWED_PORTS
+        value: "80,443,8080,8081"
+      - key: AI_PROVIDER
+        value: FALLBACK_RULE_BASED
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_MODEL
+        value: gpt-4o-mini
+      - key: AI_API_URL
+        value: https://api.openai.com/v1/chat/completions
+      - key: AI_TIMEOUT_MS
+        value: "10000"

@@ -19,9 +19,17 @@ spring:
 
 app:
   security:
+    auth:
+      api-token: ""
+      admin-token: ""
+    rate-limit:
+      enabled: false
+      execute-per-minute: 60
+      ai-per-minute: 20
+      write-per-minute: 60
     ssrf:
       allow-loopback: true
-      allowed-ports: 80,443,8080
+      allowed-ports: 80,443,8080,8081
     request:
       default-timeout-ms: 5000
       max-response-size-bytes: 1048576

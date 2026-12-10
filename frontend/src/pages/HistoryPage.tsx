@@ -31,6 +31,7 @@ export const HistoryPage: React.FC<Props> = ({ onLoadRequestInTester, onNavigate
   const [page, setPage] = useState(0);
   const [pageSize] = useState(15);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   // Filters
   const [filterMethod, setFilterMethod] = useState<string>('');
@@ -46,18 +47,29 @@ export const HistoryPage: React.FC<Props> = ({ onLoadRequestInTester, onNavigate
   const loadHistory = async () => {
     try {
       setLoading(true);
+      setError(null);
+      const trimmedStatus = filterStatus.trim();
+      const parsedStatus = trimmedStatus ? Number(trimmedStatus) : undefined;
+      if (parsedStatus !== undefined && (Number.isNaN(parsedStatus) || parsedStatus < 100 || parsedStatus > 599)) {
+        setError('Status code filter must be a valid HTTP status between 100 and 599.');
+        setLoading(false);
+        return;
+      }
       const res = await api.getHistory(
         page,
         pageSize,
         filterMethod || undefined,
-        filterStatus ? Number(filterStatus) : undefined,
+        parsedStatus,
         filterErrorOnly
       );
       setItems(res.content || []);
       setTotalPages(res.totalPages || 0);
       setTotalElements(res.totalElements || 0);
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setItems([]);
+      setTotalPages(0);
+      setTotalElements(0);
+      setError(e.message || 'Failed to load execution history');
     } finally {
       setLoading(false);
     }
@@ -69,22 +81,24 @@ export const HistoryPage: React.FC<Props> = ({ onLoadRequestInTester, onNavigate
 
   const handleDeleteItem = async (id: number) => {
     try {
+      setError(null);
       await api.deleteHistoryItem(id);
       if (selectedItem?.id === id) setSelectedItem(null);
       loadHistory();
     } catch (err: any) {
-      alert('Delete failed: ' + err.message);
+      setError('Delete failed: ' + err.message);
     }
   };
 
   const handleClearHistory = async () => {
     try {
+      setError(null);
       await api.clearHistory();
       setShowClearModal(false);
       setSelectedItem(null);
       loadHistory();
     } catch (err: any) {
-      alert('Clear failed: ' + err.message);
+      setError('Clear failed: ' + err.message);
     }
   };
 
@@ -104,7 +118,7 @@ export const HistoryPage: React.FC<Props> = ({ onLoadRequestInTester, onNavigate
   };
 
   return (
-    <div className="p-8 max-w-7xl mx-auto space-y-6">
+    <div className="p-4 sm:p-8 max-w-7xl mx-auto space-y-6">
       {/* Title & Clear History */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
@@ -133,6 +147,13 @@ export const HistoryPage: React.FC<Props> = ({ onLoadRequestInTester, onNavigate
         </div>
       </div>
 
+      {error && (
+        <div className="p-4 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-300 text-xs flex items-center gap-3">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
       {/* Filters Bar */}
       <div className="p-4 rounded-xl border border-slate-800 bg-slate-900/40 flex flex-wrap items-center gap-3 text-xs">
         <div className="flex items-center gap-1.5 text-slate-400 font-semibold">
@@ -154,6 +175,8 @@ export const HistoryPage: React.FC<Props> = ({ onLoadRequestInTester, onNavigate
           <option value="PUT">PUT</option>
           <option value="PATCH">PATCH</option>
           <option value="DELETE">DELETE</option>
+          <option value="HEAD">HEAD</option>
+          <option value="OPTIONS">OPTIONS</option>
         </select>
 
         <input
@@ -274,16 +297,16 @@ export const HistoryPage: React.FC<Props> = ({ onLoadRequestInTester, onNavigate
       {selectedItem && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
           <div className="w-full max-w-2xl max-h-[85vh] overflow-y-auto p-6 rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <div className="flex items-center gap-2">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-800">
+              <div className="flex items-center gap-2 min-w-0">
                 <StatusCodeBadge code={selectedItem.statusCode} text={selectedItem.statusText} />
-                <span className="font-mono text-sm font-bold text-slate-200">
+                <span className="font-mono text-sm font-bold text-slate-200 break-all">
                   {selectedItem.method} {selectedItem.url}
                 </span>
               </div>
               <button
                 onClick={() => setSelectedItem(null)}
-                className="p-1 text-slate-400 hover:text-white"
+                className="p-1 text-slate-400 hover:text-white flex-shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>

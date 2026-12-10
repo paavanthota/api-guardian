@@ -1,7 +1,10 @@
 package com.apiguardian.dto;
 
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.util.Map;
 
 public class RequestExecutionDto {
@@ -11,11 +14,15 @@ public class RequestExecutionDto {
     private String method;
 
     @NotBlank(message = "Request URL is required")
+    @Size(max = 2048, message = "Request URL must not exceed 2048 characters")
     private String url;
 
     private Map<String, String> headers;
     private Map<String, String> queryParams;
     private String body;
+
+    @Min(value = 500, message = "Timeout must be at least 500 ms")
+    @Max(value = 30000, message = "Timeout must not exceed 30000 ms")
     private Integer timeoutMs;
 
     public RequestExecutionDto() {}

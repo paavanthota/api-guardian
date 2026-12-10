@@ -4,17 +4,30 @@ import java.util.List;
 import java.util.Map;
 
 public class AnalyticsSummaryDto {
+    private String range;
     private long totalRequests;
     private double passRate;
     private long failedCount;
     private double avgResponseTimeMs;
     private double medianResponseTimeMs;
+    private long totalTestRuns;
+    private long totalAssertionsEvaluated;
+    private long totalAssertionsPassed;
+    private double assertionPassRate;
     private Map<String, Long> statusDistribution;
     private Map<String, Long> methodDistribution;
     private List<SlowEndpointDto> slowestEndpoints;
     private List<TimelinePointDto> timeline;
 
     public AnalyticsSummaryDto() {}
+
+    public String getRange() {
+        return range;
+    }
+
+    public void setRange(String range) {
+        this.range = range;
+    }
 
     public long getTotalRequests() {
         return totalRequests;
@@ -54,6 +67,38 @@ public class AnalyticsSummaryDto {
 
     public void setMedianResponseTimeMs(double medianResponseTimeMs) {
         this.medianResponseTimeMs = medianResponseTimeMs;
+    }
+
+    public long getTotalTestRuns() {
+        return totalTestRuns;
+    }
+
+    public void setTotalTestRuns(long totalTestRuns) {
+        this.totalTestRuns = totalTestRuns;
+    }
+
+    public long getTotalAssertionsEvaluated() {
+        return totalAssertionsEvaluated;
+    }
+
+    public void setTotalAssertionsEvaluated(long totalAssertionsEvaluated) {
+        this.totalAssertionsEvaluated = totalAssertionsEvaluated;
+    }
+
+    public long getTotalAssertionsPassed() {
+        return totalAssertionsPassed;
+    }
+
+    public void setTotalAssertionsPassed(long totalAssertionsPassed) {
+        this.totalAssertionsPassed = totalAssertionsPassed;
+    }
+
+    public double getAssertionPassRate() {
+        return assertionPassRate;
+    }
+
+    public void setAssertionPassRate(double assertionPassRate) {
+        this.assertionPassRate = assertionPassRate;
     }
 
     public Map<String, Long> getStatusDistribution() {

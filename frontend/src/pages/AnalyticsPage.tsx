@@ -26,29 +26,34 @@ import {
 } from 'recharts';
 
 export const AnalyticsPage: React.FC = () => {
+  const [range, setRange] = useState<'24h' | '7d' | '30d' | 'all'>('all');
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
   const [testRuns, setTestRuns] = useState<TestRunResult[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const loadData = async () => {
+  const loadData = async (selectedRange = range) => {
     try {
       setLoading(true);
+      setError(null);
       const [sum, runs] = await Promise.all([
-        api.getAnalyticsSummary(),
+        api.getAnalyticsSummary(selectedRange),
         api.getTestRuns(0, 10)
       ]);
       setAnalytics(sum);
       setTestRuns(runs.content || []);
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setAnalytics(null);
+      setTestRuns([]);
+      setError(e.message || 'Failed to load analytics data');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadData();
-  }, []);
+    loadData(range);
+  }, [range]);
 
   const COLORS = ['#10b981', '#06b6d4', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
 
@@ -67,7 +72,7 @@ export const AnalyticsPage: React.FC = () => {
     : [];
 
   return (
-    <div className="p-8 max-w-7xl mx-auto space-y-8">
+    <div className="p-4 sm:p-8 max-w-7xl mx-auto space-y-8">
       {/* Page Title & Refresh */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
@@ -76,41 +81,105 @@ export const AnalyticsPage: React.FC = () => {
             Real performance distributions, status codes, and regression trends computed from stored executions.
           </p>
         </div>
-        <button
-          onClick={loadData}
-          disabled={loading}
-          className="flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-800 bg-slate-900/60 hover:bg-slate-800 text-xs text-slate-300 font-semibold transition-colors"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>Refresh Data</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center rounded-xl border border-slate-800 bg-slate-900/60 p-1 text-xs font-mono">
+            {(
+              [
+                { id: '24h', label: '24H' },
+                { id: '7d', label: '7D' },
+                { id: '30d', label: '30D' },
+                { id: 'all', label: 'All Time' }
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setRange(opt.id)}
+                className={`px-2.5 py-1 rounded-lg transition-colors ${
+                  range === opt.id
+                    ? 'bg-brand-600 text-white font-semibold'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <button
+            onClick={() => loadData(range)}
+            disabled={loading}
+            className="flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-800 bg-slate-900/60 hover:bg-slate-800 text-xs text-slate-300 font-semibold transition-colors disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh Data</span>
+          </button>
+        </div>
       </div>
 
+      {error && (
+        <div className="p-4 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-300 text-xs flex items-center gap-3">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
       {/* KPI Highlights Bar */}
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/30">
           <span className="text-xs text-slate-400">Total Requests Tracked</span>
           <div className="text-2xl font-bold text-slate-100 font-mono mt-1">
-            {analytics?.totalRequests ?? 0}
+            {loading ? '...' : analytics ? analytics.totalRequests : '--'}
           </div>
         </div>
         <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/30">
           <span className="text-xs text-slate-400">Success Rate</span>
-          <div className="text-2xl font-bold text-emerald-400 font-mono mt-1">
-            {analytics?.passRate ?? 100}%
+          <div className={`text-2xl font-bold font-mono mt-1 ${analytics && analytics.totalRequests > 0 ? 'text-emerald-400' : 'text-slate-300'}`}>
+            {loading ? '...' : !analytics ? '--' : analytics.totalRequests === 0 ? 'N/A' : `${analytics.passRate}%`}
           </div>
         </div>
         <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/30">
           <span className="text-xs text-slate-400">Average Duration</span>
           <div className="text-2xl font-bold text-cyan-400 font-mono mt-1">
-            {analytics?.avgResponseTimeMs ?? 0} ms
+            {loading ? '...' : analytics ? `${analytics.avgResponseTimeMs} ms` : '--'}
           </div>
         </div>
         <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/30">
           <span className="text-xs text-slate-400">Median Duration (p50)</span>
           <div className="text-2xl font-bold text-brand-400 font-mono mt-1">
-            {analytics?.medianResponseTimeMs ?? 0} ms
+            {loading ? '...' : analytics ? `${analytics.medianResponseTimeMs} ms` : '--'}
           </div>
+        </div>
+      </div>
+
+      {/* Suite & Assertion Reliability Summary */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="p-4 rounded-xl border border-slate-800 bg-slate-900/20 flex items-center justify-between text-xs">
+          <span className="text-slate-400">Automated Suite Runs ({range.toUpperCase()})</span>
+          <span className="font-mono font-bold text-slate-100">
+            {loading ? '...' : analytics?.totalTestRuns ?? '--'}
+          </span>
+        </div>
+        <div className="p-4 rounded-xl border border-slate-800 bg-slate-900/20 flex items-center justify-between text-xs">
+          <span className="text-slate-400">Assertions Passed / Evaluated</span>
+          <span className="font-mono font-bold text-cyan-400">
+            {loading
+              ? '...'
+              : analytics
+                ? `${analytics.totalAssertionsPassed ?? 0} / ${analytics.totalAssertionsEvaluated ?? 0}`
+                : '--'}
+          </span>
+        </div>
+        <div className="p-4 rounded-xl border border-slate-800 bg-slate-900/20 flex items-center justify-between text-xs">
+          <span className="text-slate-400">Assertion Pass Rate</span>
+          <span className="font-mono font-bold text-emerald-400">
+            {loading
+              ? '...'
+              : !analytics
+                ? '--'
+                : (analytics.totalAssertionsEvaluated ?? 0) === 0
+                  ? 'N/A'
+                  : `${analytics.assertionPassRate ?? 0}%`}
+          </span>
         </div>
       </div>
 

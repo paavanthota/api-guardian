@@ -3,35 +3,53 @@ package com.apiguardian.service;
 import com.apiguardian.dto.RequestExecutionDto;
 import com.apiguardian.dto.ResponseExecutionDto;
 import com.apiguardian.entity.RequestHistory;
+import com.apiguardian.exception.SsrfSecurityException;
 import com.apiguardian.mapper.EntityDtoMapper;
 import com.apiguardian.repository.RequestHistoryRepository;
 import com.apiguardian.security.SensitiveDataSanitizer;
 import com.apiguardian.security.SsrfValidator;
+import jakarta.annotation.PreDestroy;
+import org.apache.hc.client5.http.DnsResolver;
+import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
+import org.apache.hc.client5.http.config.ConnectionConfig;
+import org.apache.hc.client5.http.config.RequestConfig;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.core5.http.ContentType;
+import org.apache.hc.core5.http.Header;
+import org.apache.hc.core5.http.io.entity.StringEntity;
+import org.apache.hc.core5.util.Timeout;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.net.http.HttpTimeoutException;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.*;
 
 @Service
 public class HttpExecutionService {
 
     private static final Logger log = LoggerFactory.getLogger(HttpExecutionService.class);
+    private static final int MIN_TIMEOUT_MS = 500;
+    private static final int MAX_TIMEOUT_MS = 30000;
+    private static final Set<String> RESTRICTED_HEADERS = Set.of("host", "content-length", "transfer-encoding", "connection");
 
     private final SsrfValidator ssrfValidator;
     private final SensitiveDataSanitizer sanitizer;
     private final RequestHistoryRepository historyRepository;
     private final EntityDtoMapper mapper;
+    private final ThreadLocal<SsrfValidator.ResolvedTarget> pinnedResolution = new ThreadLocal<>();
 
     @Value("${app.security.request.default-timeout-ms:10000}")
     private int defaultTimeoutMs;
@@ -39,7 +57,8 @@ public class HttpExecutionService {
     @Value("${app.security.request.max-response-size-bytes:5242880}")
     private long maxResponseSizeBytes;
 
-    private final HttpClient httpClient;
+    private final PoolingHttpClientConnectionManager connectionManager;
+    private final CloseableHttpClient httpClient;
 
     public HttpExecutionService(SsrfValidator ssrfValidator,
                                 SensitiveDataSanitizer sanitizer,
@@ -50,109 +69,151 @@ public class HttpExecutionService {
         this.historyRepository = historyRepository;
         this.mapper = mapper;
 
-        this.httpClient = HttpClient.newBuilder()
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .connectTimeout(Duration.ofSeconds(5))
+        DnsResolver pinnedDnsResolver = new DnsResolver() {
+            @Override
+            public InetAddress[] resolve(String host) throws UnknownHostException {
+                SsrfValidator.ResolvedTarget current = pinnedResolution.get();
+                if (current != null && current.uri() != null && current.uri().getHost() != null
+                        && current.uri().getHost().equalsIgnoreCase(stripBrackets(host))
+                        && current.addresses() != null && current.addresses().length > 0) {
+                    return current.addresses();
+                }
+                return HttpExecutionService.this.ssrfValidator.resolveAndValidateAddresses(
+                        host, HttpExecutionService.this.ssrfValidator.isAllowLoopback());
+            }
+
+            @Override
+            public String resolveCanonicalHostname(String host) throws UnknownHostException {
+                InetAddress[] resolved = resolve(host);
+                return resolved.length > 0 ? resolved[0].getCanonicalHostName() : host;
+            }
+        };
+
+        this.connectionManager = PoolingHttpClientConnectionManagerBuilder.create()
+                .setDnsResolver(pinnedDnsResolver)
+                .setDefaultConnectionConfig(ConnectionConfig.custom()
+                        .setConnectTimeout(Timeout.ofSeconds(5))
+                        .build())
+                .setMaxConnTotal(100)
+                .setMaxConnPerRoute(20)
+                .build();
+
+        this.httpClient = HttpClients.custom()
+                .setConnectionManager(this.connectionManager)
+                .disableRedirectHandling()
+                .disableCookieManagement()
                 .build();
     }
 
-    @Transactional
+    @PreDestroy
+    public void shutdown() {
+        try {
+            httpClient.close();
+        } catch (IOException ignored) {
+        }
+        connectionManager.close();
+    }
+
     public ResponseExecutionDto executeRequest(RequestExecutionDto requestDto) {
         long startTime = System.currentTimeMillis();
         String method = requestDto.getMethod().toUpperCase(Locale.ROOT);
 
-        // 1. Build and validate URL with query parameters
+        // 1. Build URL, validate SSRF rules, and pin DNS resolution for the socket connection
         String targetUrl = buildUrlWithParams(requestDto.getUrl(), requestDto.getQueryParams());
-        URI validatedUri = ssrfValidator.validate(targetUrl);
+        SsrfValidator.ResolvedTarget resolvedTarget = ssrfValidator.validateAndResolve(targetUrl);
+        URI validatedUri = resolvedTarget.uri();
 
-        // 2. Determine Timeout
-        int timeoutMs = (requestDto.getTimeoutMs() != null && requestDto.getTimeoutMs() > 0)
+        // 2. Determine and clamp Timeout [500ms, 30000ms]
+        int requestedTimeout = (requestDto.getTimeoutMs() != null && requestDto.getTimeoutMs() > 0)
                 ? requestDto.getTimeoutMs()
                 : defaultTimeoutMs;
+        int timeoutMs = Math.min(Math.max(requestedTimeout, MIN_TIMEOUT_MS), MAX_TIMEOUT_MS);
 
-        // 3. Build HttpRequest
-        HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
-                .uri(validatedUri)
-                .timeout(Duration.ofMillis(timeoutMs));
+        // 3. Build HttpUriRequestBase with redirects disabled
+        RequestConfig requestConfig = RequestConfig.custom()
+                .setConnectTimeout(Timeout.ofSeconds(5))
+                .setConnectionRequestTimeout(Timeout.ofSeconds(5))
+                .setResponseTimeout(Timeout.ofMilliseconds(timeoutMs))
+                .setRedirectsEnabled(false)
+                .build();
+
+        HttpUriRequestBase httpRequest = new HttpUriRequestBase(method, validatedUri);
+        httpRequest.setConfig(requestConfig);
 
         // Add custom headers
         if (requestDto.getHeaders() != null) {
             for (Map.Entry<String, String> entry : requestDto.getHeaders().entrySet()) {
                 if (entry.getKey() != null && entry.getValue() != null && !entry.getKey().trim().isEmpty()) {
                     String key = entry.getKey().trim();
-                    // Avoid setting restricted headers handled by Java HttpClient
-                    if (!key.equalsIgnoreCase("host") && !key.equalsIgnoreCase("content-length")) {
-                        try {
-                            reqBuilder.header(key, entry.getValue());
-                        } catch (IllegalArgumentException e) {
-                            log.warn("Skipping illegal header '{}': {}", key, e.getMessage());
-                        }
+                    if (!RESTRICTED_HEADERS.contains(key.toLowerCase(Locale.ROOT))) {
+                        httpRequest.addHeader(key, entry.getValue());
                     }
                 }
             }
         }
 
-        // Set body based on method
-        HttpRequest.BodyPublisher bodyPublisher;
-        if (requestDto.getBody() != null && !requestDto.getBody().trim().isEmpty()) {
-            bodyPublisher = HttpRequest.BodyPublishers.ofString(requestDto.getBody(), StandardCharsets.UTF_8);
-        } else {
-            bodyPublisher = HttpRequest.BodyPublishers.noBody();
-        }
-
-        switch (method) {
-            case "POST" -> reqBuilder.POST(bodyPublisher);
-            case "PUT" -> reqBuilder.PUT(bodyPublisher);
-            case "PATCH" -> reqBuilder.method("PATCH", bodyPublisher);
-            case "DELETE" -> {
-                if (requestDto.getBody() != null && !requestDto.getBody().trim().isEmpty()) {
-                    reqBuilder.method("DELETE", bodyPublisher);
-                } else {
-                    reqBuilder.DELETE();
-                }
-            }
-            case "HEAD" -> reqBuilder.method("HEAD", HttpRequest.BodyPublishers.noBody());
-            case "OPTIONS" -> reqBuilder.method("OPTIONS", HttpRequest.BodyPublishers.noBody());
-            default -> reqBuilder.GET();
+        // Set body for payload-bearing methods
+        if (supportsRequestBody(method) && requestDto.getBody() != null && !requestDto.getBody().trim().isEmpty()) {
+            ContentType ct = resolveContentType(requestDto.getHeaders());
+            httpRequest.setEntity(new StringEntity(requestDto.getBody(), ct, false));
         }
 
         ResponseExecutionDto responseDto = new ResponseExecutionDto();
         long durationMs;
 
         try {
-            HttpResponse<byte[]> response = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofByteArray());
-            durationMs = System.currentTimeMillis() - startTime;
+            pinnedResolution.set(resolvedTarget);
+            responseDto = httpClient.execute(httpRequest, response -> {
+                long elapsed = System.currentTimeMillis() - startTime;
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                long totalRead = 0;
+                boolean truncated = false;
 
-            byte[] bodyBytes = response.body();
-            long size = bodyBytes != null ? bodyBytes.length : 0;
-
-            String responseBodyString = "";
-            if (bodyBytes != null) {
-                if (size > maxResponseSizeBytes) {
-                    responseBodyString = "[Response truncated: exceeds " + (maxResponseSizeBytes / 1024 / 1024) + "MB limit]";
-                } else {
-                    responseBodyString = new String(bodyBytes, StandardCharsets.UTF_8);
+                if (response.getEntity() != null) {
+                    byte[] buffer = new byte[8192];
+                    try (InputStream bodyStream = response.getEntity().getContent()) {
+                        if (bodyStream != null) {
+                            int n;
+                            while ((n = bodyStream.read(buffer)) != -1) {
+                                totalRead += n;
+                                if (totalRead > maxResponseSizeBytes) {
+                                    truncated = true;
+                                    break;
+                                }
+                                out.write(buffer, 0, n);
+                            }
+                        }
+                    }
                 }
-            }
 
-            Map<String, String> flatHeaders = new HashMap<>();
-            response.headers().map().forEach((k, v) -> {
-                if (k != null && v != null && !v.isEmpty()) {
-                    flatHeaders.put(k, String.join(", ", v));
+                String responseBodyString = truncated
+                        ? "[Response truncated: exceeds " + (maxResponseSizeBytes / 1024 / 1024) + "MB limit]"
+                        : out.toString(StandardCharsets.UTF_8);
+
+                Map<String, String> flatHeaders = new LinkedHashMap<>();
+                for (Header h : response.getHeaders()) {
+                    if (h.getName() != null && h.getValue() != null) {
+                        flatHeaders.merge(h.getName(), h.getValue(), (existing, next) -> existing + ", " + next);
+                    }
                 }
+
+                int code = response.getCode();
+                ResponseExecutionDto dto = new ResponseExecutionDto();
+                dto.setStatusCode(code);
+                dto.setStatusText(resolveStatusText(code));
+                dto.setHeaders(flatHeaders);
+                dto.setBody(responseBodyString);
+                dto.setDurationMs(elapsed);
+                dto.setSizeBytes(totalRead);
+                dto.setError(code >= 400);
+                if (code >= 400) {
+                    dto.setErrorMessage("HTTP " + code + " " + dto.getStatusText());
+                }
+                return dto;
             });
-
-            responseDto.setStatusCode(response.statusCode());
-            responseDto.setStatusText(resolveStatusText(response.statusCode()));
-            responseDto.setHeaders(flatHeaders);
-            responseDto.setBody(responseBodyString);
-            responseDto.setDurationMs(durationMs);
-            responseDto.setSizeBytes(size);
-            responseDto.setError(response.statusCode() >= 400);
-            if (response.statusCode() >= 400) {
-                responseDto.setErrorMessage("HTTP " + response.statusCode() + " " + responseDto.getStatusText());
-            }
-        } catch (HttpTimeoutException e) {
+        } catch (SsrfSecurityException e) {
+            throw e;
+        } catch (SocketTimeoutException e) {
             durationMs = System.currentTimeMillis() - startTime;
             responseDto.setStatusCode(504);
             responseDto.setStatusText("Gateway Timeout");
@@ -163,6 +224,9 @@ public class HttpExecutionService {
             responseDto.setError(true);
             responseDto.setErrorMessage("Request timed out after " + timeoutMs + "ms: " + e.getMessage());
         } catch (Exception e) {
+            if (e.getCause() instanceof SsrfSecurityException ssrfEx) {
+                throw ssrfEx;
+            }
             durationMs = System.currentTimeMillis() - startTime;
             responseDto.setStatusCode(502);
             responseDto.setStatusText("Bad Gateway");
@@ -172,18 +236,20 @@ public class HttpExecutionService {
             responseDto.setSizeBytes(0);
             responseDto.setError(true);
             responseDto.setErrorMessage("Failed to connect to target server: " + e.getMessage());
+        } finally {
+            pinnedResolution.remove();
         }
 
-        // 4. Save to Request History with sanitized credentials
+        // 4. Save to Request History with sanitized credentials (do not hold DB lock during HTTP call)
         RequestHistory history = new RequestHistory();
         history.setMethod(method);
-        history.setUrl(targetUrl);
+        history.setUrl(sanitizer.sanitizeUrl(targetUrl));
         history.setRequestHeadersJson(mapper.toJson(sanitizer.sanitizeHeaders(requestDto.getHeaders())));
         history.setRequestBody(sanitizer.sanitizeBody(requestDto.getBody()));
         history.setStatusCode(responseDto.getStatusCode());
         history.setStatusText(responseDto.getStatusText());
-        history.setResponseHeadersJson(mapper.toJson(responseDto.getHeaders()));
-        history.setResponseBody(responseDto.getBody());
+        history.setResponseHeadersJson(mapper.toJson(sanitizer.sanitizeHeaders(responseDto.getHeaders())));
+        history.setResponseBody(sanitizer.sanitizeBody(responseDto.getBody()));
         history.setResponseTimeMs(responseDto.getDurationMs());
         history.setResponseSizeBytes(responseDto.getSizeBytes());
         history.setError(responseDto.isError());
@@ -195,33 +261,73 @@ public class HttpExecutionService {
         return responseDto;
     }
 
-    private String buildUrlWithParams(String baseUrl, Map<String, String> queryParams) {
+    private boolean supportsRequestBody(String method) {
+        return "POST".equals(method) || "PUT".equals(method) || "PATCH".equals(method) || "DELETE".equals(method);
+    }
+
+    private ContentType resolveContentType(Map<String, String> headers) {
+        if (headers != null) {
+            for (Map.Entry<String, String> entry : headers.entrySet()) {
+                if (entry.getKey() != null && entry.getKey().equalsIgnoreCase("content-type") && entry.getValue() != null) {
+                    try {
+                        ContentType parsed = ContentType.parseLenient(entry.getValue());
+                        if (parsed != null) {
+                            return parsed.getCharset() != null ? parsed : parsed.withCharset(StandardCharsets.UTF_8);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        }
+        return ContentType.APPLICATION_JSON;
+    }
+
+    private String stripBrackets(String host) {
+        if (host == null) return "";
+        String trimmed = host.trim();
+        if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+            return trimmed.substring(1, trimmed.length() - 1);
+        }
+        return trimmed;
+    }
+
+    String buildUrlWithParams(String baseUrl, Map<String, String> queryParams) {
         if (queryParams == null || queryParams.isEmpty()) {
             return baseUrl;
         }
 
-        StringBuilder sb = new StringBuilder(baseUrl);
-        boolean first = !baseUrl.contains("?");
-        if (first) {
-            sb.append("?");
-        } else if (!baseUrl.endsWith("&") && !baseUrl.endsWith("?")) {
-            sb.append("&");
-        }
-
+        List<String> encodedPairs = new ArrayList<>();
         for (Map.Entry<String, String> entry : queryParams.entrySet()) {
             if (entry.getKey() != null && !entry.getKey().trim().isEmpty()) {
-                if (!first) {
-                    sb.append("&");
-                }
-                first = false;
-                sb.append(URLEncoder.encode(entry.getKey().trim(), StandardCharsets.UTF_8));
-                sb.append("=");
-                if (entry.getValue() != null) {
-                    sb.append(URLEncoder.encode(entry.getValue(), StandardCharsets.UTF_8));
-                }
+                String encodedKey = URLEncoder.encode(entry.getKey().trim(), StandardCharsets.UTF_8);
+                String encodedVal = entry.getValue() != null
+                        ? URLEncoder.encode(entry.getValue(), StandardCharsets.UTF_8)
+                        : "";
+                encodedPairs.add(encodedKey + "=" + encodedVal);
             }
         }
-        return sb.toString();
+        if (encodedPairs.isEmpty()) {
+            return baseUrl;
+        }
+
+        String fragment = "";
+        String urlWithoutFragment = baseUrl;
+        int hashIdx = baseUrl.indexOf('#');
+        if (hashIdx >= 0) {
+            fragment = baseUrl.substring(hashIdx);
+            urlWithoutFragment = baseUrl.substring(0, hashIdx);
+        }
+
+        String separator;
+        if (!urlWithoutFragment.contains("?")) {
+            separator = "?";
+        } else if (urlWithoutFragment.endsWith("?") || urlWithoutFragment.endsWith("&")) {
+            separator = "";
+        } else {
+            separator = "&";
+        }
+
+        return urlWithoutFragment + separator + String.join("&", encodedPairs) + fragment;
     }
 
     private String resolveStatusText(int code) {

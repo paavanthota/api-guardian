@@ -221,7 +221,7 @@ erDiagram
 
 - **Backend**: Java 17+ LTS, Spring Boot 3.3.4, Spring Web, Spring Data JPA, Bean Validation, Flyway Migrations, MySQL Connector/J, Jayway JsonPath, JUnit 5, Mockito.
 - **Frontend**: React 18, Vite, TypeScript, Tailwind CSS, Lucide React, Recharts.
-- **Database**: MySQL 8 / 9 with Flyway migrations.
+- **Database**: MySQL 8.0+ / 9.x with Flyway 10 migrations (*MySQL 5.7 is not supported by Flyway 10*).
 - **Prerequisites**:
   - JDK 17 or newer (`java -version`)
   - Apache Maven 3.8+ (`mvn -version`)
@@ -277,7 +277,34 @@ cd frontend
 npm install
 npm run dev
 ```
-*Open `http://localhost:5175` (or the port displayed in your terminal) in your browser.*
+*Open `http://localhost:5174` (or the port displayed in your terminal) in your browser.*
+
+---
+
+## 🌐 Production Deployment Guide (Vercel + Cloud Backend + Managed MySQL)
+
+Because **API Guardian** is a three-tier full-stack platform, **Vercel only hosts the static React frontend** — the Java 17 Spring Boot backend and MySQL database must be deployed separately:
+
+1. **Provision Managed MySQL (8.0+ or 9.x)**:
+   - Create an `api_guardian` database on a cloud MySQL 8/9 provider (e.g., Railway MySQL, Aiven, AWS RDS). Note: MySQL 5.7 is incompatible with Flyway 10.
+   - Enable TLS in the JDBC connection string (`useSSL=true&requireSSL=true&serverTimezone=UTC`).
+2. **Deploy the Spring Boot Backend** (`backend/Dockerfile` or `render.yaml`):
+   - Deploy `backend/` as a Docker web service on Render, Railway, or Fly.io.
+   - Set required environment variables:
+     - `PORT=8081`
+     - `DB_URL`, `DB_USER`, `DB_PASSWORD`
+     - `APP_PUBLIC_BASE_URL=https://<your-backend-domain>`
+     - `CORS_ALLOWED_ORIGINS=https://api-guardian-tawny.vercel.app`
+     - `CORS_ALLOWED_ORIGIN_PATTERNS=` (leave blank unless preview deployment subdomains are explicitly needed)
+     - `APP_API_TOKEN`, `APP_ADMIN_TOKEN` (recommended for public deployments; entered in UI Settings when enabled)
+     - `RATE_LIMIT_ENABLED=true`, `RATE_LIMIT_EXECUTE_PER_MIN=60`, `RATE_LIMIT_AI_PER_MIN=20`, `RATE_LIMIT_WRITE_PER_MIN=60`
+     - `SSRF_ALLOW_LOOPBACK=false`
+     - `AI_PROVIDER=FALLBACK_RULE_BASED` (or `OPENAI` / `ANTHROPIC` / `GEMINI` with `AI_API_KEY`)
+   - On startup, Flyway automatically runs `V1__init_schema.sql` and `V2__widen_provider_used.sql` and seeds the safe Demo Collection.
+3. **Configure & Redeploy Vercel Frontend**:
+   - In Vercel Project Settings → **Environment Variables**, set:
+     `VITE_API_URL=https://<your-backend-domain>/api/v1`
+   - Set **Root Directory** to `frontend` (uses `frontend/vercel.json` for SPA routing and security headers) and trigger a production redeploy.
 
 ---
 

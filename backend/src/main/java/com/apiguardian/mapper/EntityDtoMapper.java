@@ -6,6 +6,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Component;
 
 import java.util.Collections;
@@ -154,6 +155,81 @@ public class EntityDtoMapper {
         dto.setPassed(entity.isPassed());
         dto.setMessage(entity.getMessage());
         return dto;
+    }
+
+    public RequestHistoryDto toRequestHistoryDto(RequestHistory entity) {
+        if (entity == null) return null;
+        RequestHistoryDto dto = new RequestHistoryDto();
+        dto.setId(entity.getId());
+        dto.setMethod(entity.getMethod());
+        dto.setUrl(entity.getUrl());
+        dto.setRequestHeadersJson(entity.getRequestHeadersJson());
+        dto.setRequestBody(entity.getRequestBody());
+        dto.setStatusCode(entity.getStatusCode());
+        dto.setStatusText(entity.getStatusText());
+        dto.setResponseHeadersJson(entity.getResponseHeadersJson());
+        dto.setResponseBody(entity.getResponseBody());
+        dto.setResponseTimeMs(entity.getResponseTimeMs());
+        dto.setResponseSizeBytes(entity.getResponseSizeBytes());
+        dto.setError(entity.isError());
+        dto.setErrorMessage(entity.getErrorMessage());
+        dto.setCreatedAt(entity.getCreatedAt());
+        return dto;
+    }
+
+    public AiAnalysisHistoryDto toAiAnalysisHistoryDto(AiAnalysisHistory entity) {
+        if (entity == null) return null;
+        AiAnalysisHistoryDto dto = new AiAnalysisHistoryDto();
+        dto.setId(entity.getId());
+        dto.setStatusCode(entity.getStatusCode());
+        dto.setErrorMessage(entity.getErrorMessage());
+        dto.setRequestUrl(entity.getRequestUrl());
+        dto.setProviderUsed(entity.getProviderUsed());
+        dto.setSummary(entity.getSummary());
+        dto.setLikelyCauses(parseStringList(entity.getLikelyCausesJson()));
+        dto.setSuggestedFixes(parseStringList(entity.getSuggestedFixesJson()));
+        dto.setBeginnerExplanation(entity.getBeginnerExplanation());
+        dto.setCorrectedRequest(parseValue(entity.getCorrectedRequestJson(), new TypeReference<RequestExecutionDto>() {}));
+        dto.setSuggestedAssertions(parseValue(entity.getSuggestedAssertionsJson(), new TypeReference<List<TestAssertionDto>>() {}));
+        dto.setConfidenceScore(entity.getConfidenceScore());
+        dto.setCreatedAt(entity.getCreatedAt());
+        return dto;
+    }
+
+    public <T> PagedResponseDto<T> toPagedResponse(Page<T> page) {
+        return new PagedResponseDto<>(
+                page.getContent(),
+                page.getNumber(),
+                page.getSize(),
+                page.getTotalElements(),
+                page.getTotalPages(),
+                page.isFirst(),
+                page.isLast()
+        );
+    }
+
+    public List<String> parseStringList(String json) {
+        if (json == null || json.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<List<String>>() {});
+        } catch (Exception e) {
+            log.warn("Failed to parse JSON string list: {}", e.getMessage());
+            return Collections.emptyList();
+        }
+    }
+
+    public <T> T parseValue(String json, TypeReference<T> typeRef) {
+        if (json == null || json.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(json, typeRef);
+        } catch (Exception e) {
+            log.warn("Failed to parse JSON value: {}", e.getMessage());
+            return null;
+        }
     }
 
     public Map<String, String> parseMap(String json) {

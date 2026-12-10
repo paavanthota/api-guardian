@@ -2,6 +2,7 @@ package com.apiguardian.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.Map;
 
@@ -10,6 +11,7 @@ public class SavedRequestDto {
     private Long collectionId;
 
     @NotBlank(message = "Request name is required")
+    @Size(max = 200, message = "Request name must not exceed 200 characters")
     private String name;
 
     @NotBlank(message = "Method is required")
@@ -17,6 +19,7 @@ public class SavedRequestDto {
     private String method;
 
     @NotBlank(message = "URL is required")
+    @Size(max = 2048, message = "URL must not exceed 2048 characters")
     private String url;
 
     private Map<String, String> headers;

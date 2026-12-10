@@ -1,6 +1,8 @@
 package com.apiguardian.dto;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.List;
 
@@ -9,12 +11,14 @@ public class TestSuiteDto {
     private Long collectionId;
 
     @NotBlank(message = "Suite name is required")
+    @Size(max = 200, message = "Suite name must not exceed 200 characters")
     private String name;
 
     private String description;
     private Instant createdAt;
     private Instant updatedAt;
     private int casesCount;
+    @Valid
     private List<TestCaseDto> testCases;
 
     public TestSuiteDto() {}

@@ -26,7 +26,11 @@ public class SensitiveDataSanitizer {
     );
 
     private static final Pattern SENSITIVE_JSON_PATTERN = Pattern.compile(
-            "(?i)(\"(?:password|token|secret|apiKey|accessToken|refreshToken|client_secret|auth)\"\\s*:\\s*\")([^\"]+)(\")"
+            "(?i)(\"(?:password|token|secret|apiKey|api_key|accessToken|access_token|refreshToken|refresh_token|client_secret|auth)\"\\s*:\\s*\")([^\"]+)(\")"
+    );
+
+    private static final Pattern SENSITIVE_QUERY_PATTERN = Pattern.compile(
+            "(?i)([?&](?:api_key|apikey|token|access_token|refresh_token|secret|password|auth|key)=)([^&#]+)"
     );
 
     public Map<String, String> sanitizeHeaders(Map<String, String> headers) {
@@ -50,5 +54,12 @@ public class SensitiveDataSanitizer {
             return body;
         }
         return SENSITIVE_JSON_PATTERN.matcher(body).replaceAll("$1[REDACTED]$3");
+    }
+
+    public String sanitizeUrl(String url) {
+        if (url == null || url.trim().isEmpty()) {
+            return url;
+        }
+        return SENSITIVE_QUERY_PATTERN.matcher(url).replaceAll("$1[REDACTED]");
     }
 }

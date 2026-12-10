@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Bot,
   Sparkles,
@@ -6,16 +6,11 @@ import {
   Lightbulb,
   CheckCircle2,
   AlertTriangle,
-  ArrowRight,
   Send,
-  ShieldCheck,
-  RefreshCw,
-  Cpu,
-  Code2,
-  FileCheck
+  Clock
 } from 'lucide-react';
 import { api } from '../services/api';
-import { AiAnalysis, RequestExecution, ResponseExecution } from '../types';
+import { AiAnalysis, AiAnalysisHistoryItem, HealthCheck, RequestExecution, ResponseExecution } from '../types';
 import { StatusCodeBadge } from '../components/StatusCodeBadge';
 import { PageId } from '../components/Sidebar';
 
@@ -24,22 +19,27 @@ interface Props {
     request?: RequestExecution;
     response?: ResponseExecution;
   };
+  health?: HealthCheck | null;
+  mockBaseUrl?: string;
   onNavigate: (page: PageId) => void;
   onLoadRequestInTester: (req: RequestExecution) => void;
 }
 
 export const AiDebuggerPage: React.FC<Props> = ({
   initialDebugData,
+  health,
+  mockBaseUrl = '',
   onNavigate,
   onLoadRequestInTester
 }) => {
+  const defaultBadRequestUrl = mockBaseUrl ? `${mockBaseUrl}/error/bad-request` : '';
   const [statusCode, setStatusCode] = useState<number>(initialDebugData?.response?.statusCode || 400);
   const [errorMessage, setErrorMessage] = useState<string>(
     initialDebugData?.response?.errorMessage || 'MISSING_REQUIRED_PARAMETER'
   );
   const [method, setMethod] = useState<string>(initialDebugData?.request?.method || 'POST');
   const [url, setUrl] = useState<string>(
-    initialDebugData?.request?.url || 'http://localhost:8081/api/v1/mock/error/bad-request'
+    initialDebugData?.request?.url || defaultBadRequestUrl
   );
   const [responseBody, setResponseBody] = useState<string>(
     initialDebugData?.response?.body ||
@@ -48,35 +48,96 @@ export const AiDebuggerPage: React.FC<Props> = ({
   const [beginnerFriendly, setBeginnerFriendly] = useState<boolean>(true);
 
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [analysis, setAnalysis] = useState<AiAnalysis | null>(null);
   const [aiStatus, setAiStatus] = useState<{ provider: string; fallbackActive: boolean } | null>(null);
+  const [recentHistory, setRecentHistory] = useState<AiAnalysisHistoryItem[]>([]);
+  const lastAutoAnalyzedKeyRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    api.getAiStatus().then(setAiStatus).catch(console.error);
-    // Auto-analyze initial data if provided
-    if (initialDebugData?.response) {
-      handleAnalyze();
-    }
-  }, []);
+  const loadAiHistory = () => {
+    api.getAiHistory()
+      .then(setRecentHistory)
+      .catch(() => setRecentHistory([]));
+  };
 
-  const handleAnalyze = async () => {
+  const runAnalysis = async (overrides?: {
+    statusCode?: number;
+    errorMessage?: string;
+    method?: string;
+    url?: string;
+    requestHeaders?: Record<string, string>;
+    requestBody?: string;
+    responseBody?: string;
+  }) => {
     try {
       setLoading(true);
+      setError(null);
       const res = await api.analyzeWithAi({
-        statusCode,
-        errorMessage,
-        method,
-        url,
-        responseBody,
+        statusCode: overrides?.statusCode ?? statusCode,
+        errorMessage: overrides?.errorMessage ?? errorMessage,
+        method: overrides?.method ?? method,
+        url: overrides?.url ?? url,
+        requestHeaders: overrides?.requestHeaders ?? initialDebugData?.request?.headers,
+        requestBody: overrides?.requestBody ?? initialDebugData?.request?.body,
+        responseBody: overrides?.responseBody ?? responseBody,
         beginnerFriendly
       });
       setAnalysis(res);
+      loadAiHistory();
     } catch (err: any) {
-      alert('Analysis failed: ' + err.message);
+      setError(err.message || 'AI diagnostic analysis failed');
     } finally {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    api.getAiStatus()
+      .then(setAiStatus)
+      .catch(() => setAiStatus(null));
+    loadAiHistory();
+  }, []);
+
+  useEffect(() => {
+    if (!url && defaultBadRequestUrl && !initialDebugData?.request?.url) {
+      setUrl(defaultBadRequestUrl);
+    }
+  }, [defaultBadRequestUrl]);
+
+  useEffect(() => {
+    if (initialDebugData?.response) {
+      const code = initialDebugData.response.statusCode || 400;
+      const err = initialDebugData.response.errorMessage || `HTTP_${code}`;
+      const reqMethod = initialDebugData.request?.method || 'GET';
+      const reqUrl = initialDebugData.request?.url || defaultBadRequestUrl;
+      const respBody = initialDebugData.response.body || '';
+      const dedupeKey = `${reqMethod}|${reqUrl}|${code}|${err}|${respBody.slice(0, 200)}`;
+      setStatusCode(code);
+      setErrorMessage(err);
+      setMethod(reqMethod);
+      setUrl(reqUrl);
+      setResponseBody(respBody);
+
+      if (lastAutoAnalyzedKeyRef.current === dedupeKey) {
+        return;
+      }
+      lastAutoAnalyzedKeyRef.current = dedupeKey;
+      runAnalysis({
+        statusCode: code,
+        errorMessage: err,
+        method: reqMethod,
+        url: reqUrl,
+        requestHeaders: initialDebugData.request?.headers,
+        requestBody: initialDebugData.request?.body,
+        responseBody: respBody
+      });
+    }
+  }, [initialDebugData]);
+
+  const effectiveAiFallback = aiStatus ? aiStatus.fallbackActive : health?.aiFallbackActive;
+  const aiBadgeKnown = Boolean(aiStatus || health);
+
+  const handleAnalyze = () => runAnalysis();
 
   const loadScenario = (code: number, err: string, m: string, targetUrl: string, bodyText: string) => {
     setStatusCode(code);
@@ -85,26 +146,27 @@ export const AiDebuggerPage: React.FC<Props> = ({
     setUrl(targetUrl);
     setResponseBody(bodyText);
     setAnalysis(null);
+    setError(null);
   };
 
   return (
-    <div className="p-8 max-w-7xl mx-auto space-y-8">
+    <div className="p-4 sm:p-8 max-w-7xl mx-auto space-y-8">
       {/* Header & Status Indicator */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-xl font-bold text-slate-100 tracking-tight">AI Debugging Assistant</h2>
-            {aiStatus && (
-              <span
-                className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
-                  aiStatus.fallbackActive
+            <span
+              className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                !aiBadgeKnown
+                  ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                  : effectiveAiFallback
                     ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
                     : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                }`}
-              >
-                {aiStatus.fallbackActive ? 'Rule-Based Fallback' : 'Live LLM Provider'}
-              </span>
-            )}
+              }`}
+            >
+              {!aiBadgeKnown ? 'Backend Offline' : effectiveAiFallback ? 'Rule-Based Fallback' : 'Live LLM Provider'}
+            </span>
           </div>
           <p className="text-xs text-slate-400 mt-0.5">
             Diagnose HTTP failures, understand root causes through analogies, and get verifiable suggested fixes.
@@ -116,19 +178,28 @@ export const AiDebuggerPage: React.FC<Props> = ({
           <HelpCircle className="w-3.5 h-3.5 text-brand-400" />
           <span className="text-slate-300 font-medium">Explain like I'm a beginner:</span>
           <button
+            type="button"
             onClick={() => setBeginnerFriendly(!beginnerFriendly)}
+            aria-pressed={beginnerFriendly}
             className={`w-9 h-5 rounded-full transition-colors relative ${
               beginnerFriendly ? 'bg-brand-600' : 'bg-slate-700'
             }`}
           >
             <div
-              className={`w-3.5 h-3.5 rounded-full bg-white transition-transform absolute top-0.5 ${
-                beginnerFriendly ? 'left-4.5 translate-x-1' : 'left-0.5'
+              className={`w-3.5 h-3.5 rounded-full bg-white transition-transform absolute top-[3px] left-0.5 ${
+                beginnerFriendly ? 'translate-x-4' : 'translate-x-0'
               }`}
             />
           </button>
         </div>
       </div>
+
+      {error && (
+        <div className="p-4 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-300 text-xs flex items-center gap-3">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
 
       {/* Quick Scenarios Bar for Demo & Interviews */}
       <div className="p-4 rounded-xl border border-slate-800 bg-slate-900/30 flex flex-wrap items-center gap-2 text-xs">
@@ -139,7 +210,7 @@ export const AiDebuggerPage: React.FC<Props> = ({
               400,
               'MISSING_REQUIRED_PARAMETER',
               'POST',
-              'http://localhost:8081/api/v1/mock/error/bad-request',
+              `${mockBaseUrl}/error/bad-request`,
               '{\n  "error": "MISSING_REQUIRED_PARAMETER",\n  "message": "The account_id property is required in request payload"\n}'
             )
           }
@@ -153,7 +224,7 @@ export const AiDebuggerPage: React.FC<Props> = ({
               401,
               'UNAUTHORIZED_ACCESS',
               'GET',
-              'http://localhost:8081/api/v1/mock/error/unauthorized',
+              `${mockBaseUrl}/error/unauthorized`,
               '{\n  "error": "UNAUTHORIZED_ACCESS",\n  "message": "Bearer token is invalid or missing in Authorization header"\n}'
             )
           }
@@ -167,7 +238,7 @@ export const AiDebuggerPage: React.FC<Props> = ({
               403,
               'INSUFFICIENT_PERMISSIONS',
               'DELETE',
-              'http://localhost:8081/api/v1/mock/error/forbidden',
+              `${mockBaseUrl}/error/forbidden`,
               '{\n  "error": "INSUFFICIENT_PERMISSIONS",\n  "message": "User lacks admin:write scope to delete resource"\n}'
             )
           }
@@ -181,7 +252,7 @@ export const AiDebuggerPage: React.FC<Props> = ({
               404,
               'RESOURCE_NOT_FOUND',
               'GET',
-              'http://localhost:8081/api/v1/mock/users/9999',
+              `${mockBaseUrl}/users/9999`,
               '{\n  "error": "NOT_FOUND",\n  "message": "User with ID 9999 does not exist"\n}'
             )
           }
@@ -195,7 +266,7 @@ export const AiDebuggerPage: React.FC<Props> = ({
               500,
               'DATABASE_CONNECTION_POOL_EXHAUSTED',
               'GET',
-              'http://localhost:8081/api/v1/mock/error/server-error',
+              `${mockBaseUrl}/error/server-error`,
               '{\n  "error": "DATABASE_CONNECTION_POOL_EXHAUSTED",\n  "message": "Failed to acquire JDBC connection from HikariPool within 30000ms"\n}'
             )
           }
@@ -372,6 +443,56 @@ export const AiDebuggerPage: React.FC<Props> = ({
             </div>
           )}
         </div>
+      </div>
+
+      {/* Recent AI Analysis History */}
+      <div className="p-6 rounded-2xl border border-slate-800 bg-slate-900/30 space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
+            <Clock className="w-4 h-4 text-cyan-400" />
+            <span>Recent AI Diagnostic History ({recentHistory.length})</span>
+          </h3>
+        </div>
+        {recentHistory.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {recentHistory.slice(0, 6).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  if (item.statusCode) setStatusCode(item.statusCode);
+                  if (item.requestUrl) setUrl(item.requestUrl);
+                  if (item.errorMessage) setErrorMessage(item.errorMessage);
+                  setAnalysis({
+                    providerUsed: item.providerUsed,
+                    fallbackActive: item.providerUsed.includes('FALLBACK'),
+                    summary: item.summary,
+                    likelyCauses: item.likelyCauses || [],
+                    suggestedFixes: item.suggestedFixes || [],
+                    beginnerExplanation: item.beginnerExplanation || '',
+                    correctedRequest: item.correctedRequest,
+                    suggestedAssertions: item.suggestedAssertions,
+                    confidenceScore: item.confidenceScore
+                  });
+                }}
+                className="text-left p-4 rounded-xl border border-slate-800 bg-slate-950/60 hover:border-brand-500/40 transition-colors space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <StatusCodeBadge code={item.statusCode || 500} size="sm" />
+                  <span className="text-[10px] font-mono text-slate-400 truncate">{item.providerUsed}</span>
+                </div>
+                <p className="text-xs font-medium text-slate-200 line-clamp-2">{item.summary}</p>
+                {item.requestUrl && (
+                  <p className="text-[11px] font-mono text-slate-400 truncate">{item.requestUrl}</p>
+                )}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-slate-400">
+            No persisted AI analyses yet. Run a diagnostic above to store it in the database.
+          </p>
+        )}
       </div>
     </div>
   );
